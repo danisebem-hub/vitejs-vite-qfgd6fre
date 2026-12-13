@@ -56,6 +56,7 @@ const gerarUltimos24Meses = () => {
 };
 const MESES_HISTORICO = gerarUltimos24Meses();
 
+const CATEGORIAS = ["Alimentação", "Transporte", "Moradia", "Estudos", "Vestuário", "Calçados", "Beleza", "Apps", "Outros"];
 const EMOCOES = ["Neutro", "Ansiedade", "Tristeza", "Raiva", "Estresse", "Bem-estar", "Fome Emocional", "Tédio"];
 const DICAS_EMOCIONAIS = {
   "Ansiedade": ["Faça 5 min de respiração profunda.", "Caminhe sem o celular."],
@@ -96,7 +97,7 @@ export default function App() {
   const [metas, setMetas] = useState([]);
   const [orcamento, setOrcamento] = useState(ORCAMENTO_DEFAULT);
 
-  const [novaTrans, setNovaTrans] = useState({ desc: '', valor: '', emo: 'Neutro', necess: 3, impulso: false, tipo: 'gasto', dataTrans: hojeFormatado });
+  const [novaTrans, setNovaTrans] = useState({ desc: '', valor: '', emo: 'Neutro', categoria: 'Outros', necess: 3, impulso: false, tipo: 'gasto', dataTrans: hojeFormatado });
   const [novaDivida, setNovaDivida] = useState({ credor: '', valorTotal: '', juros: '', parcela: '', numParcelas: '', diaVencimento: '' });
   const [novaMeta, setNovaMeta] = useState({ sonho: '', valorAlvo: '', valorAtual: '', dataAlvo: '' });
 
@@ -198,11 +199,12 @@ export default function App() {
           desc: novaTrans.desc || 'Registro Manual',
           valor: valorPuro,
           emo: novaTrans.emo || 'Neutro',
+          categoria: novaTrans.tipo === 'gasto' ? (novaTrans.categoria || 'Outros') : 'Receita',
           impulso: Boolean(novaTrans.impulso),
           necess: safeNumber(novaTrans.necess) || 3,
           tipo: novaTrans.tipo || 'gasto'
         });
-        setNovaTrans({ desc: '', valor: '', emo: 'Neutro', necess: 3, impulso: false, tipo: 'gasto', dataTrans: hojeFormatado });
+        setNovaTrans({ desc: '', valor: '', emo: 'Neutro', categoria: 'Outros', necess: 3, impulso: false, tipo: 'gasto', dataTrans: hojeFormatado });
 
       } else if (formType === 'divida') {
         await addDoc(collection(db, 'artifacts', appId, 'users', user.uid, 'dividas'), {
@@ -402,6 +404,28 @@ export default function App() {
 
   const { entradas, saidas, liquido, extrato } = processarMes();
 
+  const gastosMes = extrato.filter(t => String(t.tipo).toLowerCase().trim() !== 'receita');
+  const agruparGastos = (chave, padrao) => {
+    const mapa = {};
+    gastosMes.forEach(t => { const k = t[chave] || padrao; mapa[k] = (mapa[k] || 0) + safeNumber(t.valor); });
+    return Object.entries(mapa).map(([nome, valor]) => ({ nome, valor })).sort((a, b) => b.valor - a.valor);
+  };
+  const gastosPorCategoria = agruparGastos('categoria', 'Sem categoria');
+  const gastosPorEmocao = agruparGastos('emo', 'Neutro');
+  const renderBarras = (itens, cor) => (
+    <div className="space-y-3">
+      {itens.length === 0 ? <p className="text-sm text-slate-400 font-medium">Sem despesas neste mês.</p> : itens.map(item => {
+        const pct = saidas > 0 ? (item.valor / saidas) * 100 : 0;
+        return (
+          <div key={item.nome}>
+            <div className="flex justify-between text-sm font-bold text-slate-700 mb-1"><span>{item.nome}</span><span>R$ {item.valor.toFixed(2)} • {pct.toFixed(0)}%</span></div>
+            <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full ${cor}`} style={{ width: `${Math.max(pct, 2)}%` }}></div></div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   const renderDashboard = () => (
     <div className="space-y-6 pb-24 animate-in fade-in">
       <div className="flex justify-between items-center mb-2">
@@ -434,6 +458,16 @@ export default function App() {
           <p className="text-xl font-black text-white">{liquido >= 0 ? '+' : ''} R$ {liquido.toFixed(2)}</p>
         </div>
       </div>
+      <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-200">
+        <h2 className="font-bold text-slate-800 flex items-center gap-2 mb-1">🧭 Para onde foi o dinheiro?</h2>
+        <p className="text-xs text-slate-400 font-medium mb-4">Despesas do mês por categoria. Registros antigos sem categoria aparecem como “Sem categoria”.</p>
+        {renderBarras(gastosPorCategoria, 'bg-[#0f172a]')}
+      </div>
+      <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-200">
+        <h2 className="font-bold text-slate-800 flex items-center gap-2 mb-1">❤️ Quanto cada emoção pesou?</h2>
+        <p className="text-xs text-slate-400 font-medium mb-4">Despesas do mês pela emoção registrada na compra. Dinheiro também é comportamento.</p>
+        {renderBarras(gastosPorEmocao, 'bg-[#800020]')}
+      </div>
       <div>
         <h3 className="font-bold text-slate-800 tracking-wide mb-4 px-1 flex items-center gap-2">Extrato de Operações</h3>
         <div className="space-y-3">
@@ -450,7 +484,7 @@ export default function App() {
                     </div>
                     <div>
                       <p className="font-bold text-slate-800 text-sm leading-tight">{t.desc}</p>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">{t.data} {t.emo !== 'Neutro' && !eReceita ? `• ${t.emo}` : ''}</p>
+                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">{t.data}{!eReceita && t.categoria ? ` • ${t.categoria}` : ''} {t.emo !== 'Neutro' && !eReceita ? `• ${t.emo}` : ''}</p>
                     </div>
                   </div>
                   <div className="text-right">
@@ -722,6 +756,12 @@ export default function App() {
                     </div>
                     {novaTrans.tipo === 'gasto' && (
                       <div className="bg-slate-100 p-5 rounded-2xl border border-slate-200 space-y-4">
+                        <div>
+                          <label className="text-[10px] font-black text-slate-500 mb-1.5 block uppercase tracking-widest">Categoria da despesa</label>
+                          <select value={novaTrans.categoria} onChange={e => setNovaTrans({...novaTrans, categoria: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#0f172a] font-bold text-slate-700">
+                            {CATEGORIAS.map(c => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        </div>
                         <div>
                           <label className="text-[10px] font-black text-slate-500 mb-1.5 block uppercase tracking-widest">Emoção da compra</label>
                           <select value={novaTrans.emo} onChange={e => setNovaTrans({...novaTrans, emo: e.target.value})} className="w-full bg-white border border-slate-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#0f172a] font-bold text-slate-700">
